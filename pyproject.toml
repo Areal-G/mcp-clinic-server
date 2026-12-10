@@ -1,0 +1,69 @@
+[build-system]
+requires = ["hatchling==1.29.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "clinic-mcp"
+version = "1.0.0"
+description = "MCP server for a family clinic's front desk: cited answers from clinic documents, appointment booking with patient confirmation, and staff handoff."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "mcp==2.3.0",
+  "anyio==4.16.0",
+  "fastembed==0.9.1",
+  "numpy==2.5.5",
+  "psycopg[binary]==3.3.10",
+  "psycopg-pool==3.3.4",
+  "pgvector==0.5.1",
+  "pydantic==2.14.4",
+  "pydantic-settings==2.16.4",
+  "starlette==1.10.0",
+  "uvicorn==0.56.0",
+  "tzdata==2026.6",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0",
+  "ruff==0.17.6",
+  "mypy==2.4.1",
+]
+
+[project.scripts]
+clinic-mcp = "clinic_mcp.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clinic_mcp"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests", "evals"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ASYNC", "PT", "RET", "C4", "PTH", "TRY"]
+ignore = ["TRY003", "S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S311"]
+"evals/**" = ["S311"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["clinic_mcp"]
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["fastembed.*", "pgvector.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "integration: needs TEST_DATABASE_URL (a Postgres with pgvector)",
+  "e2e: needs the Docker Compose stack (E2E_URL)",
+]
+filterwarnings = ["error::DeprecationWarning:clinic_mcp.*"]
