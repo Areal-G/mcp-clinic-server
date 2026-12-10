@@ -1,0 +1,73 @@
+# Local demo stack: Postgres with pgvector, a one-off setup job (schema, documents, demo data, API keys), the server.
+# Secrets come from .env (scripts/init-env.sh creates it). Only the MCP port is published, and only on 127.0.0.1.
+name: mcp-clinic
+
+x-hardening: &hardening
+  security_opt: ['no-new-privileges:true']
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    environment:
+      POSTGRES_USER: clinic_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/init-env.sh first}
+      POSTGRES_DB: clinic
+    # terse: an error in the log names the constraint, not the row (rows hold patient details).
+    command: ['postgres', '-c', 'log_error_verbosity=terse', '-c', 'log_min_error_statement=panic']
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U clinic_owner -d clinic']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 1g
+    restart: unless-stopped
+
+  setup:
+    build: .
+    image: mcp-clinic:local
+    <<: *hardening
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      OWNER_DATABASE_URL: postgresql://clinic_owner:${POSTGRES_PASSWORD}@postgres:5432/clinic
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run scripts/init-env.sh first}
+      DEMO_API_KEY: ${DEMO_API_KEY:?run scripts/init-env.sh first}
+      STAFF_API_KEY: ${STAFF_API_KEY:?run scripts/init-env.sh first}
+    entrypoint: ['sh', '-ec']
+    command:
+      - |
+        clinic-mcp migrate
+        clinic-mcp app-role
+        clinic-mcp ingest --folder /app/knowledge
+        clinic-mcp seed --if-empty
+        clinic-mcp register-key --from-env DEMO_API_KEY --name 'Demo assistant' \
+          --scopes docs:read schedule:read appointments:write handoff:write
+        clinic-mcp register-key --from-env STAFF_API_KEY --name 'Front desk staff' \
+          --scopes docs:read schedule:read appointments:write appointments:override handoff:write
+    mem_limit: 1g
+    restart: 'no'
+
+  clinic-mcp:
+    image: mcp-clinic:local
+    <<: *hardening
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    environment:
+      DATABASE_URL: postgresql://clinic_app:${APP_DB_PASSWORD}@postgres:5432/clinic
+      SIGNING_SECRET: ${SIGNING_SECRET:?run scripts/init-env.sh first}
+      PUBLIC_URL: http://localhost:8000
+      ALLOWED_HOSTS: clinic-mcp:8000
+      LOG_LEVEL: INFO
+      CALLS_PER_MINUTE: ${CALLS_PER_MINUTE:-120}
+    ports: ['127.0.0.1:8000:8000']
+    mem_limit: 768m
+    pids_limit: 200
+    restart: unless-stopped
+
+volumes:
+  pgdata:
